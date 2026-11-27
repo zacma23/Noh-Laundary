@@ -1,0 +1,1143 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // PRIMITIVE & ROLE HELPERS
+    // =========================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhoneDigits(val) {
+      return val is string && val.size() >= 6 && val.size() <= 24 && val.matches('^[0-9]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'zekimuluken@gmail.com';
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasActiveUserDoc() {
+      return isVerified()
+        && exists(userDocPath())
+        && get(userDocPath()).data.status == 'active';
+    }
+
+    function currentUserRole() {
+      return get(userDocPath()).data.role;
+    }
+
+    function currentUserBranch() {
+      return get(userDocPath()).data.branchId;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin()
+        || (hasActiveUserDoc() && currentUserRole() == 'super_admin');
+    }
+
+    function isBranchAdmin() {
+      return hasActiveUserDoc() && currentUserRole() in ['branch_admin', 'admin'];
+    }
+
+    function isEmployee() {
+      return hasActiveUserDoc() && currentUserRole() in ['employee', 'staff'];
+    }
+
+    function isAccountant() {
+      return hasActiveUserDoc() && currentUserRole() == 'accountant';
+    }
+
+    function isAnyAdmin() {
+      return isSuperAdmin() || isBranchAdmin();
+    }
+
+    function isCompanyWidePersonnel() {
+      return isSuperAdmin() || isAccountant();
+    }
+
+    function isBranchScopedPersonnel(branchId) {
+      return (isBranchAdmin() || isEmployee()) && currentUserBranch() == branchId;
+    }
+
+    function isOperationalForBranch(branchId) {
+      return isCompanyWidePersonnel() || isBranchScopedPersonnel(branchId);
+    }
+
+    // =========================================================
+    // VALIDATION BLUEPRINTS
+    // =========================================================
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'phone', 'altPhone', 'address',
+          'role', 'status', 'branchId', 'permissions', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.fullName, 120)
+        && isOptStr(data, 'phone', 32)
+        && isOptStr(data, 'altPhone', 32)
+        && isOptStr(data, 'address', 300)
+        && data.role in ['super_admin', 'branch_admin', 'admin', 'employee', 'staff', 'accountant', 'customer']
+        && data.status in ['active', 'suspended']
+        && (!( 'branchId' in data ) || (data.branchId is string && data.branchId.size() <= 64 && (data.branchId == '' || isValidId(data.branchId))))
+        && (!( 'permissions' in data ) || (data.permissions is list && data.permissions.size() <= 15 && (data.permissions.size() == 0 || data.permissions[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll(['branchId', 'name', 'code', 'address', 'phone', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'branchId', 'name', 'code', 'address', 'phone', 'email',
+          'description', 'operatingHours', 'managerName', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.branchId)
+        && isNonEmptyStr(data.name, 120)
+        && isNonEmptyStr(data.code, 24)
+        && isNonEmptyStr(data.address, 300)
+        && isNonEmptyStr(data.phone, 32)
+        && isOptStr(data, 'email', 200)
+        && isOptStr(data, 'description', 400)
+        && isOptStr(data, 'operatingHours', 160)
+        && isOptStr(data, 'managerName', 120)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessSettings(data) {
+      return data.keys().hasAll([
+          'businessName', 'phone', 'email', 'address', 'currencyCode',
+          'currencySymbol', 'paymentMethods', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'businessName', 'tagline', 'phone', 'email', 'address', 'logoUrl',
+          'currencyCode', 'currencySymbol', 'taxRate', 'defaultDiscountRate',
+          'loyaltyPointsPer100', 'loyaltyPointValue', 'paymentMethods',
+          'paymentInstructions', 'notificationConfig', 'updatedBy', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.businessName, 120)
+        && isOptStr(data, 'tagline', 200)
+        && isNonEmptyStr(data.phone, 40)
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.address, 300)
+        && isOptStr(data, 'logoUrl', 50000)
+        && isNonEmptyStr(data.currencyCode, 10)
+        && isNonEmptyStr(data.currencySymbol, 10)
+        && (!( 'taxRate' in data ) || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100))
+        && (!( 'defaultDiscountRate' in data ) || (data.defaultDiscountRate is number && data.defaultDiscountRate >= 0 && data.defaultDiscountRate <= 100))
+        && (!( 'loyaltyPointsPer100' in data ) || (data.loyaltyPointsPer100 is number && data.loyaltyPointsPer100 >= 0 && data.loyaltyPointsPer100 <= 1000))
+        && (!( 'loyaltyPointValue' in data ) || (data.loyaltyPointValue is number && data.loyaltyPointValue >= 0 && data.loyaltyPointValue <= 1000))
+        && data.paymentMethods is list && data.paymentMethods.size() >= 1 && data.paymentMethods.size() <= 10 && data.paymentMethods[0] is string
+        && isOptStr(data, 'paymentInstructions', 1000)
+        && (!( 'notificationConfig' in data ) || data.notificationConfig is map)
+        && isOptStr(data, 'updatedBy', 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClothingType(data) {
+      return data.keys().hasAll(['typeId', 'name', 'category', 'basePrice', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['typeId', 'name', 'category', 'basePrice', 'isActive', 'sortOrder', 'description', 'createdAt', 'updatedAt'])
+        && isValidId(data.typeId)
+        && isNonEmptyStr(data.name, 100)
+        && isNonEmptyStr(data.category, 60)
+        && data.basePrice is number && data.basePrice >= 0 && data.basePrice <= 1000000
+        && data.isActive is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && isOptStr(data, 'description', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLaundryService(data) {
+      return data.keys().hasAll([
+          'serviceId', 'name', 'priceMultiplier', 'flatSurcharge',
+          'expectedHours', 'isExpress', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'serviceId', 'name', 'description', 'priceMultiplier', 'flatSurcharge',
+          'expectedHours', 'isExpress', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.serviceId)
+        && isNonEmptyStr(data.name, 100)
+        && isOptStr(data, 'description', 300)
+        && data.priceMultiplier is number && data.priceMultiplier >= 0.1 && data.priceMultiplier <= 10
+        && data.flatSurcharge is number && data.flatSurcharge >= 0 && data.flatSurcharge <= 1000000
+        && data.expectedHours is number && data.expectedHours >= 1 && data.expectedHours <= 720
+        && data.isExpress is bool
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll([
+          'customerId', 'ownerUid', 'fullName', 'phone', 'normalizedPhone',
+          'address', 'branchId', 'loyaltyPoints', 'totalOrders', 'totalSpent',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'customerId', 'ownerUid', 'fullName', 'phone', 'normalizedPhone',
+          'altPhone', 'email', 'address', 'branchId', 'status', 'loyaltyPoints',
+          'totalOrders', 'totalSpent', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.customerId)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStr(data.fullName, 120)
+        && isNonEmptyStr(data.phone, 32)
+        && isValidPhoneDigits(data.normalizedPhone)
+        && isOptStr(data, 'altPhone', 32)
+        && isOptStr(data, 'email', 200)
+        && data.address is string && data.address.size() <= 300
+        && isValidId(data.branchId)
+        && (!( 'status' in data ) || data.status in ['active', 'suspended'])
+        && data.loyaltyPoints is number && data.loyaltyPoints >= 0 && data.loyaltyPoints <= 10000000
+        && data.totalOrders is number && data.totalOrders >= 0 && data.totalOrders <= 1000000
+        && data.totalSpent is number && data.totalSpent >= 0 && data.totalSpent <= 1000000000
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneDirectory(data) {
+      return data.keys().hasAll(['normalizedPhone', 'customerId', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['normalizedPhone', 'customerId', 'ownerUid', 'createdAt'])
+        && isValidPhoneDigits(data.normalizedPhone)
+        && isValidId(data.customerId)
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll([
+          'staffId', 'fullName', 'email', 'phone', 'role', 'branchId',
+          'status', 'permissions', 'ordersHandled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'staffId', 'uid', 'fullName', 'email', 'phone', 'role', 'branchId',
+          'status', 'permissions', 'ordersHandled', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.staffId)
+        && isOptStr(data, 'uid', 128)
+        && isNonEmptyStr(data.fullName, 120)
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.phone, 32)
+        && data.role in ['branch_admin', 'admin', 'employee', 'staff', 'accountant']
+        && isValidId(data.branchId)
+        && data.status in ['active', 'suspended']
+        && data.permissions is list && data.permissions.size() <= 15 && (data.permissions.size() == 0 || data.permissions[0] is string)
+        && data.ordersHandled is number && data.ordersHandled >= 0 && data.ordersHandled <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderStatus(status) {
+      return status in [
+        'Order Received',
+        'Payment Pending',
+        'Payment Verified',
+        'Washing',
+        'Drying',
+        'Finished',
+        'Ready for Pickup',
+        'Collected',
+        'Clothes Inspected',
+        'Washing in Progress',
+        'Drying in Progress',
+        'Ironing in Progress',
+        'Quality Checking',
+        'Ready for Collection',
+        'Delivered / Collected',
+        'Cancelled'
+      ];
+    }
+
+    function isValidPaymentStatus(status) {
+      return status in [
+        'Unpaid',
+        'Payment Submitted',
+        'Under Verification',
+        'Partially Paid',
+        'Approved / Paid',
+        'Paid',
+        'Rejected',
+        'Refunded'
+      ];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'trackingNumber', 'receiptNumber', 'branchId', 'customerId',
+          'customerUid', 'customerName', 'customerPhone', 'serviceId', 'serviceName',
+          'serviceMultiplier', 'serviceSurcharge', 'items', 'subtotal',
+          'additionalCharges', 'discount', 'grandTotal', 'amountPaid',
+          'remainingBalance', 'paymentStatus', 'status', 'specialInstructions',
+          'registrationDate', 'expectedDeliveryDate', 'createdByUid',
+          'createdByName', 'statusHistory', 'customerConfirmed', 'currencyCode',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'trackingNumber', 'receiptNumber', 'branchId', 'customerId',
+          'customerUid', 'customerName', 'customerPhone', 'serviceId', 'serviceName',
+          'serviceMultiplier', 'serviceSurcharge', 'items', 'subtotal',
+          'additionalCharges', 'discount', 'grandTotal', 'amountPaid',
+          'remainingBalance', 'paymentStatus', 'status', 'specialInstructions',
+          'registrationDate', 'expectedDeliveryDate', 'assignedStaffUid',
+          'assignedStaffName', 'createdByUid', 'createdByName', 'statusHistory',
+          'completedAt', 'collectedAt', 'customerConfirmed', 'readyNotificationSent',
+          'currencyCode', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId)
+        && isValidId(data.trackingNumber)
+        && isValidId(data.receiptNumber)
+        && isValidId(data.branchId)
+        && isValidId(data.customerId)
+        && isValidId(data.customerUid)
+        && isNonEmptyStr(data.customerName, 120)
+        && isNonEmptyStr(data.customerPhone, 32)
+        && isValidId(data.serviceId)
+        && isNonEmptyStr(data.serviceName, 100)
+        && data.serviceMultiplier is number && data.serviceMultiplier >= 0.1 && data.serviceMultiplier <= 10
+        && data.serviceSurcharge is number && data.serviceSurcharge >= 0 && data.serviceSurcharge <= 1000000
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
+        && data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 10000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 10000000
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 100000000
+        && data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 100000000
+        && data.remainingBalance is number && data.remainingBalance >= 0 && data.remainingBalance <= 100000000
+        && (data.grandTotal - (data.subtotal + data.additionalCharges - data.discount)) >= -0.05
+        && (data.grandTotal - (data.subtotal + data.additionalCharges - data.discount)) <= 0.05
+        && (data.remainingBalance - (data.grandTotal - data.amountPaid)) >= -0.05
+        && (data.remainingBalance - (data.grandTotal - data.amountPaid)) <= 0.05
+        && isValidPaymentStatus(data.paymentStatus)
+        && isValidOrderStatus(data.status)
+        && data.specialInstructions is string && data.specialInstructions.size() <= 1000
+        && isNonEmptyStr(data.registrationDate, 40)
+        && isNonEmptyStr(data.expectedDeliveryDate, 40)
+        && isOptStr(data, 'assignedStaffUid', 128)
+        && isOptStr(data, 'assignedStaffName', 120)
+        && isValidId(data.createdByUid)
+        && isNonEmptyStr(data.createdByName, 120)
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 25 && data.statusHistory[0] is map
+        && isOptStr(data, 'completedAt', 40)
+        && isOptStr(data, 'collectedAt', 40)
+        && data.customerConfirmed is bool
+        && (!( 'readyNotificationSent' in data ) || data.readyNotificationSent is bool)
+        && isNonEmptyStr(data.currencyCode, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'paymentId', 'receiptNumber', 'orderId', 'trackingNumber', 'branchId',
+          'customerId', 'customerUid', 'customerName', 'amount', 'type', 'method',
+          'recordedByUid', 'recordedByName', 'recordedByRole', 'currencyCode',
+          'paymentDate', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'paymentId', 'receiptNumber', 'orderId', 'trackingNumber', 'branchId',
+          'customerId', 'customerUid', 'customerName', 'amount', 'type', 'method',
+          'referenceNumber', 'notes', 'recordedByUid', 'recordedByName',
+          'recordedByRole', 'currencyCode', 'paymentDate', 'createdAt'
+        ])
+        && isValidId(data.paymentId)
+        && isValidId(data.receiptNumber)
+        && isValidId(data.orderId)
+        && isValidId(data.trackingNumber)
+        && isValidId(data.branchId)
+        && isValidId(data.customerId)
+        && isValidId(data.customerUid)
+        && isNonEmptyStr(data.customerName, 120)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.type in ['payment', 'refund']
+        && isNonEmptyStr(data.method, 60)
+        && isOptStr(data, 'referenceNumber', 100)
+        && isOptStr(data, 'notes', 500)
+        && isValidId(data.recordedByUid)
+        && isNonEmptyStr(data.recordedByName, 120)
+        && isNonEmptyStr(data.recordedByRole, 32)
+        && isNonEmptyStr(data.currencyCode, 10)
+        && isNonEmptyStr(data.paymentDate, 20)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentReceipt(data) {
+      return data.keys().hasAll([
+          'receiptId', 'orderId', 'trackingNumber', 'branchId', 'customerId',
+          'customerUid', 'customerName', 'amount', 'method', 'paymentReference',
+          'receiptFileUrl', 'receiptFileName', 'receiptFileType', 'status',
+          'currencyCode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'receiptId', 'orderId', 'trackingNumber', 'branchId', 'customerId',
+          'customerUid', 'customerName', 'amount', 'method', 'paymentReference',
+          'receiptFileUrl', 'receiptFileName', 'receiptFileType', 'notes',
+          'status', 'rejectionReason', 'reviewedByUid', 'reviewedByName',
+          'reviewedAt', 'currencyCode', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.receiptId)
+        && isValidId(data.orderId)
+        && isValidId(data.trackingNumber)
+        && isValidId(data.branchId)
+        && isValidId(data.customerId)
+        && isValidId(data.customerUid)
+        && isNonEmptyStr(data.customerName, 120)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && isNonEmptyStr(data.method, 60)
+        && isNonEmptyStr(data.paymentReference, 120)
+        && isNonEmptyStr(data.receiptFileUrl, 450000)
+        && isNonEmptyStr(data.receiptFileName, 160)
+        && data.receiptFileType in ['image', 'pdf']
+        && isOptStr(data, 'notes', 500)
+        && data.status in ['Payment Submitted', 'Under Verification', 'Approved', 'Rejected']
+        && isOptStr(data, 'rejectionReason', 500)
+        && isOptStr(data, 'reviewedByUid', 128)
+        && isOptStr(data, 'reviewedByName', 120)
+        && isOptStr(data, 'reviewedAt', 40)
+        && isNonEmptyStr(data.currencyCode, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+          'expenseId', 'branchId', 'category', 'description', 'amount',
+          'paymentMethod', 'expenseDate', 'recordedByUid', 'recordedByName',
+          'currencyCode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'expenseId', 'branchId', 'category', 'description', 'amount',
+          'paymentMethod', 'vendor', 'expenseDate', 'recordedByUid',
+          'recordedByName', 'currencyCode', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.expenseId)
+        && isValidId(data.branchId)
+        && isNonEmptyStr(data.category, 64)
+        && isNonEmptyStr(data.description, 300)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && isNonEmptyStr(data.paymentMethod, 60)
+        && isOptStr(data, 'vendor', 120)
+        && isNonEmptyStr(data.expenseDate, 20)
+        && isValidId(data.recordedByUid)
+        && isNonEmptyStr(data.recordedByName, 120)
+        && isNonEmptyStr(data.currencyCode, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'notificationId', 'recipientUid', 'customerId', 'orderId',
+          'trackingNumber', 'eventType', 'channel', 'title', 'message',
+          'isRead', 'deliveryStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'notificationId', 'recipientUid', 'customerId', 'customerPhone',
+          'branchId', 'orderId', 'trackingNumber', 'eventType', 'channel',
+          'title', 'message', 'isRead', 'deliveryStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.notificationId)
+        && isValidId(data.recipientUid)
+        && isValidId(data.customerId)
+        && isOptStr(data, 'customerPhone', 32)
+        && isOptStr(data, 'branchId', 64)
+        && isValidId(data.orderId)
+        && isNonEmptyStr(data.trackingNumber, 64)
+        && data.eventType in [
+          'order_registered', 'order_received', 'washing_started',
+          'ready_for_collection', 'payment_confirmed', 'payment_rejected', 'delivery_confirmed'
+        ]
+        && data.channel in ['in_app', 'sms', 'email']
+        && isNonEmptyStr(data.title, 140)
+        && isNonEmptyStr(data.message, 600)
+        && data.isRead is bool
+        && data.deliveryStatus in ['queued', 'sent', 'delivered']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll([
+          'itemId', 'branchId', 'name', 'category', 'quantity', 'unit',
+          'reorderLevel', 'unitCost', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'itemId', 'branchId', 'name', 'category', 'quantity', 'unit',
+          'reorderLevel', 'unitCost', 'lastRestockedAt', 'updatedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.itemId)
+        && isValidId(data.branchId)
+        && isNonEmptyStr(data.name, 120)
+        && isNonEmptyStr(data.category, 64)
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 10000000
+        && isNonEmptyStr(data.unit, 32)
+        && data.reorderLevel is number && data.reorderLevel >= 0 && data.reorderLevel <= 10000000
+        && data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 10000000
+        && isOptStr(data, 'lastRestockedAt', 40)
+        && isOptStr(data, 'updatedByName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll([
+          'feedbackId', 'orderId', 'customerId', 'customerUid',
+          'customerName', 'rating', 'comment', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'feedbackId', 'orderId', 'customerId', 'customerUid',
+          'customerName', 'rating', 'comment', 'createdAt'
+        ])
+        && isValidId(data.feedbackId)
+        && isValidId(data.orderId)
+        && isValidId(data.customerId)
+        && isValidId(data.customerUid)
+        && isNonEmptyStr(data.customerName, 120)
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'logId', 'actorUid', 'actorName', 'actorRole', 'action',
+          'entityType', 'entityId', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'actorUid', 'actorName', 'actorRole', 'action',
+          'entityType', 'entityId', 'details', 'branchId', 'createdAt'
+        ])
+        && isValidId(data.logId)
+        && isValidId(data.actorUid)
+        && isNonEmptyStr(data.actorName, 120)
+        && isNonEmptyStr(data.actorRole, 32)
+        && isNonEmptyStr(data.action, 120)
+        && isNonEmptyStr(data.entityType, 60)
+        && isNonEmptyStr(data.entityId, 64)
+        && isNonEmptyStr(data.details, 600)
+        && isOptStr(data, 'branchId', 64)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================
+    // COLLECTION RULES
+    // =========================================================
+
+    // 1. USERS (PII Isolated, Prevent Self-Assigned Privileged Roles)
+    match /users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isVerified() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidUserAccount(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && uid == request.auth.uid && incoming().role == 'super_admin' && incoming().status == 'active')
+          || isSuperAdmin()
+          || (uid == request.auth.uid && incoming().role == 'customer' && incoming().status == 'active')
+        );
+
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'phone', 'altPhone', 'address', 'role', 'status', 'branchId', 'permissions', 'updatedAt'
+          ]))
+          || (
+            request.auth.uid == uid
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'altPhone', 'address', 'branchId', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // 2. BRANCHES (Super Admin CRUD; active branches readable by verified users)
+    match /branches/{branchId} {
+      allow get: if isVerified() && isValidId(branchId) && (resource.data.isActive == true || isCompanyWidePersonnel() || isBranchAdmin());
+      allow list: if isVerified() && (resource.data.isActive == true || isCompanyWidePersonnel() || isBranchAdmin());
+
+      allow create: if isVerified()
+        && isValidId(branchId)
+        && isValidBranch(incoming())
+        && incoming().branchId == branchId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+
+      allow update: if isVerified()
+        && isValidId(branchId)
+        && isValidBranch(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'code', 'address', 'phone', 'email', 'description',
+          'operatingHours', 'managerName', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(branchId);
+    }
+
+    // 3. BUSINESS SETTINGS (Singleton 'main')
+    match /businessSettings/{settingId} {
+      allow get: if isVerified() && settingId == 'main';
+      allow list: if isSuperAdmin();
+
+      allow create: if isVerified()
+        && settingId == 'main'
+        && isValidBusinessSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+
+      allow update: if isVerified()
+        && settingId == 'main'
+        && isValidBusinessSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'tagline', 'phone', 'email', 'address', 'logoUrl',
+          'currencyCode', 'currencySymbol', 'taxRate', 'defaultDiscountRate',
+          'loyaltyPointsPer100', 'loyaltyPointValue', 'paymentMethods',
+          'paymentInstructions', 'notificationConfig', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 4. CLOTHING TYPES (Super Admin Pricing Catalog)
+    match /clothingTypes/{typeId} {
+      allow get: if isVerified() && isValidId(typeId) && (resource.data.isActive == true || isSuperAdmin() || isBranchAdmin() || isEmployee() || isAccountant());
+      allow list: if isVerified() && (resource.data.isActive == true || isSuperAdmin() || isBranchAdmin() || isEmployee() || isAccountant());
+
+      allow create: if isVerified()
+        && isValidId(typeId)
+        && isValidClothingType(incoming())
+        && incoming().typeId == typeId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+
+      allow update: if isVerified()
+        && isValidId(typeId)
+        && isValidClothingType(incoming())
+        && incoming().typeId == existing().typeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'basePrice', 'isActive', 'sortOrder', 'description', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(typeId);
+    }
+
+    // 5. LAUNDRY SERVICES (Super Admin Service Tiers)
+    match /laundryServices/{serviceId} {
+      allow get: if isVerified() && isValidId(serviceId) && (resource.data.isActive == true || isSuperAdmin() || isBranchAdmin() || isEmployee() || isAccountant());
+      allow list: if isVerified() && (resource.data.isActive == true || isSuperAdmin() || isBranchAdmin() || isEmployee() || isAccountant());
+
+      allow create: if isVerified()
+        && isValidId(serviceId)
+        && isValidLaundryService(incoming())
+        && incoming().serviceId == serviceId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+
+      allow update: if isVerified()
+        && isValidId(serviceId)
+        && isValidLaundryService(incoming())
+        && incoming().serviceId == existing().serviceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'priceMultiplier', 'flatSurcharge',
+          'expectedHours', 'isExpress', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(serviceId);
+    }
+
+    // 6. CUSTOMERS (PII Protected + Branch Isolation)
+    match /customers/{customerId} {
+      allow get: if isVerified() && isValidId(customerId)
+        && (resource.data.ownerUid == request.auth.uid || isOperationalForBranch(resource.data.branchId));
+      allow list: if isVerified()
+        && (resource.data.ownerUid == request.auth.uid || isOperationalForBranch(resource.data.branchId));
+
+      allow create: if isVerified()
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().customerId == customerId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || isBranchScopedPersonnel(incoming().branchId)
+          || (
+            incoming().ownerUid == request.auth.uid
+            && incoming().loyaltyPoints == 0
+            && incoming().totalOrders == 0
+            && incoming().totalSpent == 0
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().customerId == existing().customerId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'phone', 'normalizedPhone', 'altPhone', 'email',
+            'address', 'branchId', 'status', 'loyaltyPoints', 'totalOrders', 'totalSpent', 'updatedAt'
+          ]))
+          || (isBranchScopedPersonnel(existing().branchId) && incoming().branchId == existing().branchId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'phone', 'normalizedPhone', 'altPhone', 'email',
+            'address', 'status', 'loyaltyPoints', 'totalOrders', 'totalSpent', 'updatedAt'
+          ]))
+          || (isAccountant() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'loyaltyPoints', 'totalSpent', 'updatedAt'
+          ]))
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'normalizedPhone', 'altPhone', 'email', 'address', 'branchId', 'updatedAt'
+            ])
+          )
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().totalOrders == existing().totalOrders + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalOrders', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(customerId);
+    }
+
+    // 7. PHONE DIRECTORY (Duplicate Prevention)
+    match /phoneDirectory/{normalizedPhone} {
+      allow get: if isVerified() && isValidPhoneDigits(normalizedPhone)
+        && (isCompanyWidePersonnel() || isBranchAdmin() || isEmployee() || resource == null || resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidPhoneDigits(normalizedPhone)
+        && isValidPhoneDirectory(incoming())
+        && incoming().normalizedPhone == normalizedPhone
+        && incoming().createdAt == request.time
+        && (isSuperAdmin() || isBranchAdmin() || isEmployee() || incoming().ownerUid == request.auth.uid);
+
+      allow delete: if isSuperAdmin() && isValidPhoneDigits(normalizedPhone);
+    }
+
+    // 8. STAFF & EMPLOYEES (Super Admin all; Branch Admin own branch)
+    match /staff/{staffId} {
+      allow get: if isVerified() && isValidId(staffId)
+        && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()) || resource.data.uid == request.auth.uid);
+      allow list: if isVerified()
+        && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()) || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(staffId)
+        && isValidStaffMember(incoming())
+        && incoming().staffId == staffId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (isBranchAdmin() && incoming().branchId == currentUserBranch() && incoming().role in ['employee', 'staff'])
+        );
+
+      allow update: if isVerified()
+        && isValidId(staffId)
+        && isValidStaffMember(incoming())
+        && incoming().staffId == existing().staffId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'uid', 'fullName', 'email', 'phone', 'role', 'branchId',
+            'status', 'permissions', 'ordersHandled', 'updatedAt'
+          ]))
+          || (
+            isBranchAdmin()
+            && existing().branchId == currentUserBranch()
+            && incoming().branchId == existing().branchId
+            && incoming().role in ['employee', 'staff']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'uid', 'fullName', 'email', 'phone', 'role', 'status', 'permissions', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(staffId)
+        && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch() && resource.data.role in ['employee', 'staff']));
+    }
+
+    // 9. LAUNDRY ORDERS (Branch Isolation + Tiered Action Updates + Terminal State Lock)
+    match /orders/{orderId} {
+      allow get: if isVerified() && isValidId(orderId)
+        && (resource.data.customerUid == request.auth.uid || isOperationalForBranch(resource.data.branchId));
+      allow list: if isVerified()
+        && (resource.data.customerUid == request.auth.uid || isOperationalForBranch(resource.data.branchId));
+
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().orderId == orderId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/customers/$(incoming().customerId))
+        && exists(/databases/$(database)/documents/laundryServices/$(incoming().serviceId))
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && (
+          (isSuperAdmin() && incoming().status in ['Order Received', 'Payment Pending'])
+          || (
+            isBranchScopedPersonnel(incoming().branchId)
+            && incoming().status in ['Order Received', 'Payment Pending']
+            && incoming().amountPaid == 0
+            && incoming().paymentStatus == 'Unpaid'
+          )
+          || (
+            incoming().customerUid == request.auth.uid
+            && incoming().status in ['Order Received', 'Payment Pending']
+            && incoming().amountPaid == 0
+            && incoming().discount == 0
+            && incoming().paymentStatus == 'Unpaid'
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().trackingNumber == existing().trackingNumber
+        && incoming().receiptNumber == existing().receiptNumber
+        && incoming().customerId == existing().customerId
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Super Admin full control
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'statusHistory', 'assignedStaffUid', 'assignedStaffName',
+            'completedAt', 'collectedAt', 'customerConfirmed', 'readyNotificationSent',
+            'specialInstructions', 'expectedDeliveryDate', 'amountPaid',
+            'remainingBalance', 'paymentStatus', 'discount', 'additionalCharges',
+            'grandTotal', 'updatedAt'
+          ]))
+          // Tier 2: Branch Admin (restricted to their own branch)
+          || (
+            isBranchAdmin()
+            && existing().branchId == currentUserBranch()
+            && incoming().branchId == existing().branchId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'statusHistory', 'assignedStaffUid', 'assignedStaffName',
+              'completedAt', 'collectedAt', 'customerConfirmed', 'readyNotificationSent',
+              'specialInstructions', 'expectedDeliveryDate', 'amountPaid',
+              'remainingBalance', 'paymentStatus', 'updatedAt'
+            ])
+          )
+          // Tier 3: Employee workflow progression (branch-scoped, locked on terminal states)
+          || (
+            isEmployee()
+            && existing().branchId == currentUserBranch()
+            && !(existing().status in ['Collected', 'Delivered / Collected', 'Cancelled'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'statusHistory', 'assignedStaffUid', 'assignedStaffName',
+              'completedAt', 'collectedAt', 'readyNotificationSent', 'specialInstructions',
+              'expectedDeliveryDate', 'updatedAt'
+            ])
+          )
+          // Tier 4: Accountant financial settlement
+          || (
+            isAccountant()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'amountPaid', 'remainingBalance', 'paymentStatus', 'status', 'statusHistory', 'updatedAt'
+            ])
+          )
+          // Tier 5a: Customer submits payment receipt (sets Payment Submitted only — never Paid!)
+          || (
+            existing().customerUid == request.auth.uid
+            && incoming().paymentStatus == 'Payment Submitted'
+            && incoming().amountPaid == existing().amountPaid
+            && incoming().remainingBalance == existing().remainingBalance
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'status', 'updatedAt'
+            ])
+          )
+          // Tier 5b: Customer collection confirmation
+          || (
+            existing().customerUid == request.auth.uid
+            && existing().status in ['Ready for Pickup', 'Collected', 'Ready for Collection', 'Delivered / Collected']
+            && incoming().customerConfirmed == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerConfirmed', 'updatedAt'
+            ])
+          )
+          // Tier 5c: Customer cancellation only before washing starts
+          || (
+            existing().customerUid == request.auth.uid
+            && existing().status in ['Order Received', 'Payment Pending']
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'statusHistory', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(orderId);
+    }
+
+    // 10. PAYMENTS (Strictly Append-Only Auditable Financial Ledger)
+    match /payments/{paymentId} {
+      allow get: if isVerified() && isValidId(paymentId)
+        && (isCompanyWidePersonnel() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()) || resource.data.customerUid == request.auth.uid);
+      allow list: if isVerified()
+        && (isCompanyWidePersonnel() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()) || resource.data.customerUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().paymentId == paymentId
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isSuperAdmin() || isAccountant() || (isBranchAdmin() && incoming().branchId == currentUserBranch()))
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId));
+
+      allow update, delete: if false;
+    }
+
+    // 11. PAYMENT RECEIPTS (Customer Upload + Admin Verification Workflow)
+    match /paymentReceipts/{receiptId} {
+      allow get: if isVerified() && isValidId(receiptId)
+        && (resource.data.customerUid == request.auth.uid || isCompanyWidePersonnel() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+      allow list: if isVerified()
+        && (resource.data.customerUid == request.auth.uid || isCompanyWidePersonnel() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+
+      allow create: if isVerified()
+        && isValidId(receiptId)
+        && isValidPaymentReceipt(incoming())
+        && incoming().receiptId == receiptId
+        && incoming().status == 'Payment Submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && (
+          incoming().customerUid == request.auth.uid
+          || isSuperAdmin()
+          || (isBranchAdmin() && incoming().branchId == currentUserBranch())
+        );
+
+      allow update: if isVerified()
+        && isValidId(receiptId)
+        && isValidPaymentReceipt(incoming())
+        && incoming().receiptId == existing().receiptId
+        && incoming().orderId == existing().orderId
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isAccountant() || (isBranchAdmin() && existing().branchId == currentUserBranch()))
+        && !(existing().status in ['Approved', 'Rejected'] && !isSuperAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'rejectionReason', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(receiptId);
+    }
+
+    // 12. EXPENSES
+    match /expenses/{expenseId} {
+      allow get: if isVerified() && isValidId(expenseId)
+        && (isSuperAdmin() || isAccountant() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+      allow list: if isVerified()
+        && (isSuperAdmin() || isAccountant() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+
+      allow create: if isVerified()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().expenseId == expenseId
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isAccountant() || (isBranchAdmin() && incoming().branchId == currentUserBranch()));
+
+      allow update: if isVerified()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().expenseId == existing().expenseId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isAccountant() || (isBranchAdmin() && existing().branchId == currentUserBranch()))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'description', 'amount', 'paymentMethod', 'vendor', 'expenseDate', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(expenseId);
+    }
+
+    // 13. NOTIFICATIONS
+    match /notifications/{notificationId} {
+      allow get: if isVerified() && isValidId(notificationId)
+        && (resource.data.recipientUid == request.auth.uid || isCompanyWidePersonnel() || isBranchScopedPersonnel(resource.data.branchId));
+      allow list: if isVerified()
+        && (resource.data.recipientUid == request.auth.uid || isCompanyWidePersonnel() || isBranchScopedPersonnel(resource.data.branchId));
+
+      allow create: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().notificationId == notificationId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isCompanyWidePersonnel()
+          || isBranchAdmin()
+          || isEmployee()
+          || incoming().recipientUid == request.auth.uid
+        );
+
+      allow update: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().notificationId == existing().notificationId
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().recipientUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']))
+          || (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'deliveryStatus', 'updatedAt']))
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(notificationId);
+    }
+
+    // 14. INVENTORY
+    match /inventory/{itemId} {
+      allow get: if isVerified() && isValidId(itemId) && isOperationalForBranch(resource.data.branchId);
+      allow list: if isVerified() && isOperationalForBranch(resource.data.branchId);
+
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().itemId == itemId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || (isBranchAdmin() && incoming().branchId == currentUserBranch()));
+
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().itemId == existing().itemId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isSuperAdmin() || (isBranchAdmin() && existing().branchId == currentUserBranch())) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'quantity', 'unit', 'reorderLevel',
+            'unitCost', 'lastRestockedAt', 'updatedByName', 'updatedAt'
+          ]))
+          || (isEmployee() && existing().branchId == currentUserBranch() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'quantity', 'lastRestockedAt', 'updatedByName', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(itemId);
+    }
+
+    // 15. CUSTOMER FEEDBACK
+    match /feedback/{feedbackId} {
+      allow get: if isVerified() && isValidId(feedbackId)
+        && (resource.data.customerUid == request.auth.uid || isSuperAdmin() || isBranchAdmin() || isEmployee());
+      allow list: if isVerified()
+        && (resource.data.customerUid == request.auth.uid || isSuperAdmin() || isBranchAdmin() || isEmployee());
+
+      allow create: if isVerified()
+        && isValidId(feedbackId)
+        && isValidFeedback(incoming())
+        && incoming().feedbackId == feedbackId
+        && incoming().customerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId));
+
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidId(feedbackId);
+    }
+
+    // 16. ACTIVITY LOGS (Immutable Audit Trail)
+    match /activityLogs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+      allow list: if isVerified() && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().logId == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

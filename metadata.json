@@ -1,0 +1,6 @@
+{
+  "name": "ClearPress Laundry",
+  "description": "Complete multi-role Firebase Laundry Management System with customer registration, dynamic pricing in ETB, real-time order tracking, receipts with QR codes, and financial analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

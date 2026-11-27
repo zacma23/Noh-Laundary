@@ -1,0 +1,427 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated platform user profile with strict RBAC role and branch assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "altPhone": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 300 },
+        "role": { "type": "string", "enum": ["super_admin", "branch_admin", "admin", "employee", "staff", "accountant", "customer"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "permissions": { "type": "array", "description": "Bounded staff permission flags (max 15)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Physical Noh Laundry branch location.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 400 },
+        "operatingHours": { "type": "string", "maxLength": 160 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "name", "code", "address", "phone", "isActive", "createdAt", "updatedAt"]
+    },
+    "BusinessSettings": {
+      "title": "BusinessSettings",
+      "description": "Global Noh Laundry branding, payment instructions, currency, loyalty, and notification templates.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "logoUrl": { "type": "string", "maxLength": 50000 },
+        "currencyCode": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "currencySymbol": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "taxRate": { "type": "number" },
+        "defaultDiscountRate": { "type": "number" },
+        "loyaltyPointsPer100": { "type": "number" },
+        "loyaltyPointValue": { "type": "number" },
+        "paymentMethods": { "type": "array", "description": "Configurable payment methods (max 10)." },
+        "paymentInstructions": { "type": "string", "maxLength": 1000 },
+        "notificationConfig": { "type": "object", "description": "SMS/Email provider configuration and message templates." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "phone", "email", "address", "currencyCode", "currencySymbol", "paymentMethods", "updatedAt"]
+    },
+    "ClothingType": {
+      "title": "ClothingType",
+      "description": "Admin-managed clothing category with official service price per item.",
+      "type": "object",
+      "properties": {
+        "typeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "basePrice": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["typeId", "name", "category", "basePrice", "isActive", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "LaundryService": {
+      "title": "LaundryService",
+      "description": "Admin-managed laundry service tier with multiplier, flat surcharge, and turnaround hours.",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "priceMultiplier": { "type": "number" },
+        "flatSurcharge": { "type": "number" },
+        "expectedHours": { "type": "number" },
+        "isExpress": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceId", "name", "priceMultiplier", "flatSurcharge", "expectedHours", "isExpress", "isActive", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Registered Noh Laundry customer profile with preferred branch and phone deduplication.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "normalizedPhone": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[0-9]+$" },
+        "altPhone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "loyaltyPoints": { "type": "number" },
+        "totalOrders": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "ownerUid", "fullName", "phone", "normalizedPhone", "address", "branchId", "loyaltyPoints", "totalOrders", "totalSpent", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PhoneDirectoryEntry": {
+      "title": "PhoneDirectoryEntry",
+      "description": "Deduplication index keyed by normalized customer phone digits.",
+      "type": "object",
+      "properties": {
+        "normalizedPhone": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[0-9]+$" },
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["normalizedPhone", "customerId", "ownerUid", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Branch admin, employee, or accountant employment record.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["branch_admin", "admin", "employee", "staff", "accountant"] },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "permissions": { "type": "array", "description": "Bounded staff permission flags (max 15)." },
+        "ordersHandled": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "fullName", "email", "phone", "role", "branchId", "status", "permissions", "ordersHandled", "createdAt", "updatedAt"]
+    },
+    "LaundryOrder": {
+      "title": "LaundryOrder",
+      "description": "Branch-associated laundry order with immutable item unit price snapshots, 8-stage workflow, and payment verification state.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingNumber": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "serviceId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "serviceMultiplier": { "type": "number" },
+        "serviceSurcharge": { "type": "number" },
+        "items": { "type": "array", "description": "Bounded list (1..50) of clothing line items with price snapshots." },
+        "subtotal": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "discount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "remainingBalance": { "type": "number" },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Unpaid", "Payment Submitted", "Under Verification", "Partially Paid", "Approved / Paid", "Paid", "Rejected", "Refunded"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Order Received",
+            "Payment Pending",
+            "Payment Verified",
+            "Washing",
+            "Drying",
+            "Finished",
+            "Ready for Pickup",
+            "Collected",
+            "Clothes Inspected",
+            "Washing in Progress",
+            "Drying in Progress",
+            "Ironing in Progress",
+            "Quality Checking",
+            "Ready for Collection",
+            "Delivered / Collected",
+            "Cancelled"
+          ]
+        },
+        "specialInstructions": { "type": "string", "maxLength": 1000 },
+        "registrationDate": { "type": "string", "maxLength": 40 },
+        "expectedDeliveryDate": { "type": "string", "maxLength": 40 },
+        "assignedStaffUid": { "type": "string", "maxLength": 128 },
+        "assignedStaffName": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "statusHistory": { "type": "array", "description": "Bounded list (1..25) of order status transition audit entries." },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "collectedAt": { "type": "string", "maxLength": 40 },
+        "customerConfirmed": { "type": "boolean" },
+        "readyNotificationSent": { "type": "boolean" },
+        "currencyCode": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "trackingNumber", "receiptNumber", "branchId", "customerId", "customerUid",
+        "customerName", "customerPhone", "serviceId", "serviceName", "serviceMultiplier",
+        "serviceSurcharge", "items", "subtotal", "additionalCharges", "discount", "grandTotal",
+        "amountPaid", "remainingBalance", "paymentStatus", "status", "specialInstructions",
+        "registrationDate", "expectedDeliveryDate", "createdByUid", "createdByName",
+        "statusHistory", "customerConfirmed", "currencyCode", "createdAt", "updatedAt"
+      ]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Immutable, append-only verified payment or refund transaction record.",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingNumber": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["payment", "refund"] },
+        "method": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "referenceNumber": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "recordedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "maxLength": 120 },
+        "recordedByRole": { "type": "string", "maxLength": 32 },
+        "currencyCode": { "type": "string", "maxLength": 10 },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "paymentId", "receiptNumber", "orderId", "trackingNumber", "branchId", "customerId",
+        "customerUid", "customerName", "amount", "type", "method", "recordedByUid",
+        "recordedByName", "recordedByRole", "currencyCode", "paymentDate", "createdAt"
+      ]
+    },
+    "PaymentReceiptSubmission": {
+      "title": "PaymentReceiptSubmission",
+      "description": "Customer-uploaded payment receipt awaiting administrator verification.",
+      "type": "object",
+      "properties": {
+        "receiptId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingNumber": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "paymentReference": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "receiptFileUrl": { "type": "string", "maxLength": 450000 },
+        "receiptFileName": { "type": "string", "maxLength": 160 },
+        "receiptFileType": { "type": "string", "enum": ["image", "pdf"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["Payment Submitted", "Under Verification", "Approved", "Rejected"] },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "currencyCode": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "receiptId", "orderId", "trackingNumber", "branchId", "customerId", "customerUid",
+        "customerName", "amount", "method", "paymentReference", "receiptFileUrl", "receiptFileName",
+        "receiptFileType", "status", "currencyCode", "createdAt", "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Business operating cost and expense entry.",
+      "type": "object",
+      "properties": {
+        "expenseId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "recordedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "maxLength": 120 },
+        "currencyCode": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "expenseId", "branchId", "category", "description", "amount", "paymentMethod",
+        "expenseDate", "recordedByUid", "recordedByName", "currencyCode", "createdAt", "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Order lifecycle, payment verification, and ready-for-pickup SMS/in-app notification log.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingNumber": { "type": "string", "maxLength": 64 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "order_registered", "order_received", "washing_started",
+            "ready_for_collection", "payment_confirmed", "payment_rejected", "delivery_confirmed"
+          ]
+        },
+        "channel": { "type": "string", "enum": ["in_app", "sms", "email"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "isRead": { "type": "boolean" },
+        "deliveryStatus": { "type": "string", "enum": ["queued", "sent", "delivered"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "notificationId", "recipientUid", "customerId", "orderId", "trackingNumber",
+        "eventType", "channel", "title", "message", "isRead", "deliveryStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Laundry supplies inventory item.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "reorderLevel": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "lastRestockedAt": { "type": "string", "maxLength": 40 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "branchId", "name", "category", "quantity", "unit", "reorderLevel", "unitCost", "createdAt", "updatedAt"]
+    },
+    "CustomerFeedback": {
+      "title": "CustomerFeedback",
+      "description": "Customer satisfaction rating and feedback on an order.",
+      "type": "object",
+      "properties": {
+        "feedbackId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["feedbackId", "orderId", "customerId", "customerUid", "customerName", "rating", "comment", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable system-wide audit trail.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 600 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "actorName", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "User accounts and RBAC role/branch mappings." },
+    "/branches/{branchId}": { "schema": { "$ref": "#/entities/Branch" }, "description": "Noh Laundry multi-branch directory." },
+    "/businessSettings/{settingId}": { "schema": { "$ref": "#/entities/BusinessSettings" }, "description": "Global business settings and templates (main)." },
+    "/clothingTypes/{typeId}": { "schema": { "$ref": "#/entities/ClothingType" }, "description": "Dynamic clothing categories and prices." },
+    "/laundryServices/{serviceId}": { "schema": { "$ref": "#/entities/LaundryService" }, "description": "Dynamic laundry service tiers and multipliers." },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Customer registry scoped by branch and owner." },
+    "/phoneDirectory/{normalizedPhone}": { "schema": { "$ref": "#/entities/PhoneDirectoryEntry" }, "description": "Normalized phone lookup index preventing duplicate customers." },
+    "/staff/{staffId}": { "schema": { "$ref": "#/entities/StaffMember" }, "description": "Branch administrators, employees, and accountants." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/LaundryOrder" }, "description": "Laundry orders with price snapshots, 8-stage workflow, and ready-for-pickup tracking." },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/PaymentRecord" }, "description": "Immutable append-only ledger of verified payments and refunds." },
+    "/paymentReceipts/{receiptId}": { "schema": { "$ref": "#/entities/PaymentReceiptSubmission" }, "description": "Customer-uploaded payment receipts for admin verification." },
+    "/expenses/{expenseId}": { "schema": { "$ref": "#/entities/ExpenseRecord" }, "description": "Operating expenses." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Customer SMS and in-app notifications." },
+    "/inventory/{itemId}": { "schema": { "$ref": "#/entities/InventoryItem" }, "description": "Laundry supplies inventory." },
+    "/feedback/{feedbackId}": { "schema": { "$ref": "#/entities/CustomerFeedback" }, "description": "Customer ratings and reviews." },
+    "/activityLogs/{logId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Append-only audit trail." }
+  }
+}
