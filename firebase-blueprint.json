@@ -59,6 +59,7 @@
         "loyaltyPointValue": { "type": "number" },
         "paymentMethods": { "type": "array", "description": "Configurable payment methods (max 10)." },
         "paymentInstructions": { "type": "string", "maxLength": 1000 },
+        "defaultCalendar": { "type": "string", "enum": ["gregorian", "ethiopian"] },
         "notificationConfig": { "type": "object", "description": "SMS/Email provider configuration and message templates." },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -404,6 +405,42 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "actorUid", "actorName", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "AiSettings": {
+      "title": "AiSettings",
+      "description": "Super Admin configuration for the Noh Laundry AI Assistant (no API keys stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "model": { "type": "string", "enum": ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] },
+        "assistantName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "systemInstructions": { "type": "string", "maxLength": 3000 },
+        "readOnlyMode": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "provider", "model", "assistantName", "readOnlyMode", "updatedAt"]
+    },
+    "AiLog": {
+      "title": "AiLog",
+      "description": "Immutable AI Assistant query, tool usage, and error audit log.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "promptSummary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "model": { "type": "string", "maxLength": 60 },
+        "toolsUsed": { "type": "array", "description": "Bounded list (max 15) of read-only tool names invoked." },
+        "status": { "type": "string", "enum": ["success", "error", "blocked"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "latencyMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "actorName", "actorRole", "promptSummary", "model", "toolsUsed", "status", "latencyMs", "createdAt"]
     }
   },
   "firestore": {
@@ -422,6 +459,8 @@
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Customer SMS and in-app notifications." },
     "/inventory/{itemId}": { "schema": { "$ref": "#/entities/InventoryItem" }, "description": "Laundry supplies inventory." },
     "/feedback/{feedbackId}": { "schema": { "$ref": "#/entities/CustomerFeedback" }, "description": "Customer ratings and reviews." },
-    "/activityLogs/{logId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Append-only audit trail." }
+    "/activityLogs/{logId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Append-only audit trail." },
+    "/aiSettings/{settingId}": { "schema": { "$ref": "#/entities/AiSettings" }, "description": "Super Admin AI assistant configuration (main)." },
+    "/aiLogs/{logId}": { "schema": { "$ref": "#/entities/AiLog" }, "description": "Immutable AI assistant usage and error audit logs." }
   }
 }

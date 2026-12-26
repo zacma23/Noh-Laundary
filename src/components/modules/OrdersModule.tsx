@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   Search,
@@ -43,6 +43,8 @@ interface OrdersModuleProps {
   onNewOrder: () => void;
   onOpenReceipt: (order: LaundryOrder) => void;
   onUploadReceipt: (order: LaundryOrder) => void;
+  initialOrderId?: string | null;
+  onClearInitialOrder?: () => void;
 }
 
 const PAGE_SIZE = 10;
@@ -51,6 +53,8 @@ export const OrdersModule: React.FC<OrdersModuleProps> = ({
   onNewOrder,
   onOpenReceipt,
   onUploadReceipt,
+  initialOrderId,
+  onClearInitialOrder,
 }) => {
   const {
     firebaseUser,
@@ -89,6 +93,15 @@ export const OrdersModule: React.FC<OrdersModuleProps> = ({
   const [selectedOrder, setSelectedOrder] = useState<LaundryOrder | null>(null);
   const [statusNote, setStatusNote] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialOrderId) return;
+    const found = sourceOrders.find((o) => o.orderId === initialOrderId);
+    if (found) {
+      setSelectedOrder(found);
+      onClearInitialOrder?.();
+    }
+  }, [initialOrderId, sourceOrders, onClearInitialOrder]);
 
   // Feedback modal state for customers
   const [feedbackOrder, setFeedbackOrder] = useState<LaundryOrder | null>(null);

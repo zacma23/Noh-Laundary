@@ -150,7 +150,7 @@ service cloud.firestore {
           'businessName', 'tagline', 'phone', 'email', 'address', 'logoUrl',
           'currencyCode', 'currencySymbol', 'taxRate', 'defaultDiscountRate',
           'loyaltyPointsPer100', 'loyaltyPointValue', 'paymentMethods',
-          'paymentInstructions', 'notificationConfig', 'updatedBy', 'updatedAt'
+          'paymentInstructions', 'defaultCalendar', 'notificationConfig', 'updatedBy', 'updatedAt'
         ])
         && isNonEmptyStr(data.businessName, 120)
         && isOptStr(data, 'tagline', 200)
@@ -166,6 +166,7 @@ service cloud.firestore {
         && (!( 'loyaltyPointValue' in data ) || (data.loyaltyPointValue is number && data.loyaltyPointValue >= 0 && data.loyaltyPointValue <= 1000))
         && data.paymentMethods is list && data.paymentMethods.size() >= 1 && data.paymentMethods.size() <= 10 && data.paymentMethods[0] is string
         && isOptStr(data, 'paymentInstructions', 1000)
+        && (!( 'defaultCalendar' in data ) || data.defaultCalendar in ['gregorian', 'ethiopian'])
         && (!( 'notificationConfig' in data ) || data.notificationConfig is map)
         && isOptStr(data, 'updatedBy', 128)
         && data.updatedAt is timestamp;
@@ -558,6 +559,48 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAiSettings(data) {
+      return data.keys().hasAll([
+          'enabled', 'provider', 'model', 'assistantName', 'readOnlyMode', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'enabled', 'provider', 'model', 'assistantName',
+          'systemInstructions', 'readOnlyMode', 'updatedBy', 'updatedAt'
+        ])
+        && data.enabled is bool
+        && isNonEmptyStr(data.provider, 60)
+        && data.model in ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+        && isNonEmptyStr(data.assistantName, 80)
+        && isOptStr(data, 'systemInstructions', 3000)
+        && data.readOnlyMode is bool
+        && isOptStr(data, 'updatedBy', 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiLog(data) {
+      return data.keys().hasAll([
+          'logId', 'actorUid', 'actorName', 'actorRole', 'promptSummary',
+          'model', 'toolsUsed', 'status', 'latencyMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'actorUid', 'actorName', 'actorRole', 'branchId',
+          'promptSummary', 'model', 'toolsUsed', 'status', 'errorMessage',
+          'latencyMs', 'createdAt'
+        ])
+        && isValidId(data.logId)
+        && isValidId(data.actorUid)
+        && isNonEmptyStr(data.actorName, 120)
+        && isNonEmptyStr(data.actorRole, 32)
+        && isOptStr(data, 'branchId', 64)
+        && isNonEmptyStr(data.promptSummary, 400)
+        && isNonEmptyStr(data.model, 60)
+        && data.toolsUsed is list && data.toolsUsed.size() <= 15 && (data.toolsUsed.size() == 0 || data.toolsUsed[0] is string)
+        && data.status in ['success', 'error', 'blocked']
+        && isOptStr(data, 'errorMessage', 500)
+        && data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 600000
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================
     // COLLECTION RULES
     // =========================================================
@@ -650,7 +693,7 @@ service cloud.firestore {
           'businessName', 'tagline', 'phone', 'email', 'address', 'logoUrl',
           'currencyCode', 'currencySymbol', 'taxRate', 'defaultDiscountRate',
           'loyaltyPointsPer100', 'loyaltyPointValue', 'paymentMethods',
-          'paymentInstructions', 'notificationConfig', 'updatedBy', 'updatedAt'
+          'paymentInstructions', 'defaultCalendar', 'notificationConfig', 'updatedBy', 'updatedAt'
         ]);
 
       allow delete: if false;
@@ -1136,6 +1179,46 @@ service cloud.firestore {
         && incoming().logId == logId
         && incoming().actorUid == request.auth.uid
         && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // 17. AI SETTINGS (Singleton 'main' - Super Admin Write; Operational Read)
+    match /aiSettings/{settingId} {
+      allow get: if isVerified() && settingId == 'main' && (isSuperAdmin() || isBranchAdmin() || isAccountant());
+      allow list: if isSuperAdmin();
+
+      allow create: if isVerified()
+        && settingId == 'main'
+        && isValidAiSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+
+      allow update: if isVerified()
+        && settingId == 'main'
+        && isValidAiSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'provider', 'model', 'assistantName',
+          'systemInstructions', 'readOnlyMode', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 18. AI LOGS (Immutable AI Usage & Error Audit Trail)
+    match /aiLogs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+      allow list: if isVerified() && (isSuperAdmin() || (isBranchAdmin() && resource.data.branchId == currentUserBranch()));
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidAiLog(incoming())
+        && incoming().logId == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isSuperAdmin() || isBranchAdmin() || isAccountant());
 
       allow update, delete: if false;
     }

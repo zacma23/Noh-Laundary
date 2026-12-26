@@ -20,6 +20,9 @@ import {
   CheckCircle2,
   AlertCircle,
   Info,
+  Bot,
+  Search,
+  Calendar,
 } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -28,6 +31,8 @@ import { AuthScreen } from './components/AuthScreen';
 import { OrderFormModal } from './components/OrderFormModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import { PaymentReceiptUploadModal } from './components/PaymentReceiptUploadModal';
+import { GlobalSearchBar } from './components/GlobalSearchBar';
+import { CustomerQuickViewModal } from './components/CustomerQuickViewModal';
 import { AdminDashboard } from './components/dashboards/AdminDashboard';
 import { BranchAdminDashboard } from './components/dashboards/BranchAdminDashboard';
 import { StaffDashboard } from './components/dashboards/StaffDashboard';
@@ -42,7 +47,10 @@ import { StaffModule } from './components/modules/StaffModule';
 import { OperationsExtrasModule } from './components/modules/OperationsExtrasModule';
 import { BusinessSettingsModule } from './components/modules/BusinessSettingsModule';
 import { CustomerProfileModule } from './components/modules/CustomerProfileModule';
-import { LaundryOrder, PortalView } from './types';
+import { GlobalSearchModule } from './components/modules/GlobalSearchModule';
+import { AiAssistantModule } from './components/modules/AiAssistantModule';
+import { getTodayDualSummary } from './lib/ethiopianCalendar';
+import { Customer, LaundryOrder, PortalView } from './types';
 
 interface NavItem {
   id: string;
@@ -70,6 +78,8 @@ const WorkspaceShell: React.FC = () => {
     pendingReceiptsCount,
     theme,
     toggleTheme,
+    calendarSystem,
+    toggleCalendarSystem,
     signOut,
     toasts,
     dismissToast,
@@ -83,11 +93,18 @@ const WorkspaceShell: React.FC = () => {
   const [preselectedCustomerId, setPreselectedCustomerId] = useState<string | undefined>(undefined);
   const [receiptOrder, setReceiptOrder] = useState<LaundryOrder | null>(null);
   const [uploadReceiptOrder, setUploadReceiptOrder] = useState<LaundryOrder | null>(null);
+  const [quickViewCustomer, setQuickViewCustomer] = useState<Customer | null>(null);
+  const [jumpOrderId, setJumpOrderId] = useState<string | null>(null);
+  const [advancedSearchQuery, setAdvancedSearchQuery] = useState<string>('');
+
+  const todayDual = useMemo(() => getTodayDualSummary(), []);
 
   const navItems: NavItem[] = useMemo(() => {
     if (activePortal === 'super_admin') {
       return [
         { id: 'dashboard', label: 'Super Admin', icon: LayoutDashboard },
+        { id: 'ai_assistant', label: 'AI Assistant', icon: Bot },
+        { id: 'search', label: 'Smart Search', icon: Search },
         { id: 'branches', label: 'Branches', icon: Building2 },
         { id: 'orders', label: 'Laundry Orders', icon: ShoppingBag },
         { id: 'customers', label: 'Customers', icon: Users },
@@ -101,6 +118,8 @@ const WorkspaceShell: React.FC = () => {
     if (activePortal === 'branch_admin') {
       return [
         { id: 'dashboard', label: 'Branch Dashboard', icon: LayoutDashboard },
+        { id: 'ai_assistant', label: 'AI Assistant', icon: Bot },
+        { id: 'search', label: 'Smart Search', icon: Search },
         { id: 'orders', label: 'Branch Orders', icon: ShoppingBag },
         { id: 'customers', label: 'Branch Customers', icon: Users },
         { id: 'accounting', label: 'Receipts & Finance', icon: Wallet },
@@ -111,6 +130,7 @@ const WorkspaceShell: React.FC = () => {
     if (activePortal === 'employee') {
       return [
         { id: 'dashboard', label: 'Employee Desk', icon: LayoutDashboard },
+        { id: 'search', label: 'Smart Search', icon: Search },
         { id: 'orders', label: 'Order Queue', icon: ShoppingBag },
         { id: 'customers', label: 'Customers', icon: Users },
         { id: 'operations', label: 'Supplies & Alerts', icon: Boxes },
@@ -119,6 +139,8 @@ const WorkspaceShell: React.FC = () => {
     if (activePortal === 'accountant') {
       return [
         { id: 'dashboard', label: 'Finance Dashboard', icon: LayoutDashboard },
+        { id: 'ai_assistant', label: 'AI Assistant', icon: Bot },
+        { id: 'search', label: 'Smart Search', icon: Search },
         { id: 'accounting', label: 'Receipts & Reports', icon: Wallet },
         { id: 'orders', label: 'Orders Billing', icon: ShoppingBag },
       ];
@@ -220,6 +242,16 @@ const WorkspaceShell: React.FC = () => {
 
   const currentNavLabel = navItems.find((n) => n.id === currentTab)?.label || 'Dashboard';
 
+  const handleJumpToOrder = (order: LaundryOrder) => {
+    setJumpOrderId(order.orderId);
+    setActiveTab('orders');
+  };
+
+  const handleOpenAdvancedSearch = (q: string) => {
+    setAdvancedSearchQuery(q);
+    setActiveTab('search');
+  };
+
   const renderMainView = () => {
     if (currentTab === 'dashboard') {
       if (activePortal === 'super_admin') {
@@ -256,6 +288,25 @@ const WorkspaceShell: React.FC = () => {
       );
     }
 
+    if (currentTab === 'ai_assistant' && (isSuperAdmin || isBranchAdmin || isAccountant)) {
+      return (
+        <AiAssistantModule
+          onOpenCustomer={setQuickViewCustomer}
+          onOpenOrder={handleJumpToOrder}
+          onOpenReceipt={setReceiptOrder}
+        />
+      );
+    }
+    if (currentTab === 'search' && activePortal !== 'customer') {
+      return (
+        <GlobalSearchModule
+          initialQuery={advancedSearchQuery}
+          onOpenCustomer={setQuickViewCustomer}
+          onOpenOrder={handleJumpToOrder}
+          onOpenReceipt={setReceiptOrder}
+        />
+      );
+    }
     if (currentTab === 'branches' && isSuperAdmin) {
       return <BranchesModule />;
     }
@@ -265,6 +316,8 @@ const WorkspaceShell: React.FC = () => {
           onNewOrder={() => openNewOrder()}
           onOpenReceipt={setReceiptOrder}
           onUploadReceipt={setUploadReceiptOrder}
+          initialOrderId={jumpOrderId}
+          onClearInitialOrder={() => setJumpOrderId(null)}
         />
       );
     }
@@ -472,13 +525,38 @@ const WorkspaceShell: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Global Customer & Order Autocomplete Search (Operational Portals) */}
+          {activePortal !== 'customer' && (
+            <GlobalSearchBar
+              onSelectCustomer={setQuickViewCustomer}
+              onSelectOrder={handleJumpToOrder}
+              onOpenAdvancedSearch={handleOpenAdvancedSearch}
+            />
+          )}
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Dual Calendar Switcher (Gregorian / Ethiopian) */}
+            <button
+              type="button"
+              onClick={toggleCalendarSystem}
+              title={`Switch calendar (Today: ${todayDual.gregorian} / ${todayDual.ethiopian})`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-600 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span className="hidden xl:inline whitespace-nowrap">
+                {calendarSystem === 'ethiopian' ? todayDual.ethiopian : todayDual.gregorian}
+              </span>
+              <span className="font-mono text-[10px] px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
+                {calendarSystem === 'ethiopian' ? 'EC' : 'GC'}
+              </span>
+            </button>
+
             {/* Branch scope control: locked badge for Branch Admin/Employee, switcher for Super Admin/Accountant */}
             {activePortal !== 'customer' && branches.length > 0 && (
               isBranchLockedUser ? (
                 <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 rounded-lg text-xs font-semibold text-blue-700 dark:text-blue-300">
                   <Building2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate max-w-[180px]">
+                  <span className="truncate max-w-[160px]">
                     {assignedBranchName || 'Assigned Branch'}
                   </span>
                 </div>
@@ -545,6 +623,17 @@ const WorkspaceShell: React.FC = () => {
         <PaymentReceiptUploadModal
           order={uploadReceiptOrder}
           onClose={() => setUploadReceiptOrder(null)}
+        />
+      )}
+
+      {/* Global Customer Quick-View Modal (from Search & AI Assistant) */}
+      {quickViewCustomer && (
+        <CustomerQuickViewModal
+          customer={quickViewCustomer}
+          onClose={() => setQuickViewCustomer(null)}
+          onOpenOrder={handleJumpToOrder}
+          onOpenReceipt={setReceiptOrder}
+          onNewOrderForCustomer={activePortal !== 'customer' ? (id) => openNewOrder(id) : undefined}
         />
       )}
 

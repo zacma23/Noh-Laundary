@@ -1,7 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { Save, Building2, Download, Upload, Bell, CreditCard } from 'lucide-react';
+import {
+  Save,
+  Building2,
+  Download,
+  Upload,
+  Bell,
+  CreditCard,
+  Sparkles,
+  ShieldCheck,
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Calendar,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { db, handleFirestoreError, OperationType, storage } from '../../lib/firebase';
 import {
@@ -9,7 +22,8 @@ import {
   DEFAULT_PAYMENT_INSTRUCTIONS,
   logActivity,
 } from '../../lib/bootstrap';
-import { NotificationEventType } from '../../types';
+import { formatDateTime } from '../../lib/helpers';
+import { AiModelId, CalendarSystem, NotificationEventType } from '../../types';
 
 interface BusinessSettingsModuleProps {
   onNavigate?: (tab: string) => void;
@@ -21,6 +35,10 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
     userAccount,
     isSuperAdmin,
     settings,
+    aiSettings,
+    aiLogs,
+    calendarSystem,
+    setCalendarSystem,
     branches,
     clothingTypes,
     laundryServices,
@@ -65,8 +83,28 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
     ...(settings?.notificationConfig?.templates || {}),
   });
 
+  const [defaultCalendar, setDefaultCalendar] = useState<CalendarSystem>(
+    settings?.defaultCalendar || calendarSystem || 'gregorian'
+  );
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+
+  // Super Admin AI Assistant configuration state
+  const [aiEnabled, setAiEnabled] = useState<boolean>(aiSettings?.enabled ?? true);
+  const [aiModel, setAiModel] = useState<AiModelId>(aiSettings?.model || 'gemini-4-hydrogen');
+  const [aiAssistantName, setAiAssistantName] = useState<string>(
+    aiSettings?.assistantName || 'Noh Laundry AI Assistant'
+  );
+  const [aiSystemInstructions, setAiSystemInstructions] = useState<string>(
+    aiSettings?.systemInstructions || ''
+  );
+  const [savingAi, setSavingAi] = useState(false);
+  const [aiServerStatus, setAiServerStatus] = useState<{
+    checked: boolean;
+    configured: boolean;
+    provider: string;
+    error?: string;
+  }>({ checked: false, configured: false, provider: 'Google Gemini (@google/genai)' });
 
   useEffect(() => {
     if (!settings) return;
@@ -82,6 +120,9 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
     setLoyaltyValue(settings.loyaltyPointValue ?? 1);
     setMethodsText((settings.paymentMethods || []).join(', '));
     setPaymentInstructions(settings.paymentInstructions || DEFAULT_PAYMENT_INSTRUCTIONS);
+    if (settings.defaultCalendar === 'ethiopian' || settings.defaultCalendar === 'gregorian') {
+      setDefaultCalendar(settings.defaultCalendar);
+    }
     if (settings.notificationConfig) {
       setSmsEnabled(settings.notificationConfig.smsEnabled);
       setEmailEnabled(settings.notificationConfig.emailEnabled);
@@ -90,6 +131,102 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
       setTemplates({ ...DEFAULT_NOTIFICATION_TEMPLATES, ...settings.notificationConfig.templates });
     }
   }, [settings]);
+
+  useEffect(() => {
+    if (!aiSettings) return;
+    setAiEnabled(aiSettings.enabled);
+    setAiModel(aiSettings.model || 'gemini-4-hydrogen');
+    setAiAssistantName(aiSettings.assistantName || 'Noh Laundry AI Assistant');
+    setAiSystemInstructions(aiSettings.systemInstructions || '');
+  }, [aiSettings]);
+
+  useEffect(() => {
+    let active = true;
+    const loadAiStatus = async () => {
+      if (!firebaseUser || !isSuperAdmin) return;
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/ai/status', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          setAiServerStatus({
+            checked: true,
+            configured: false,
+            provider: 'Google Gemini (@google/genai)',
+            error: data.error || 'Unable to verify server AI status.',
+          });
+        } else {
+          setAiServerStatus({
+            checked: true,
+            configured: Boolean(data.configured),
+            provider: data.provider || 'Google Gemini (@google/genai)',
+          });
+        }
+      } catch {
+        if (!active) return;
+        setAiServerStatus({
+          checked: true,
+          configured: false,
+          provider: 'Google Gemini (@google/genai)',
+          error: 'Backend AI service unreachable.',
+        });
+      }
+    };
+    void loadAiStatus();
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser, isSuperAdmin]);
+
+  const aiUsageMetrics = useMemo(() => {
+    const total = aiLogs.length;
+    const success = aiLogs.filter((l) => l.status === 'success').length;
+    const errors = aiLogs.filter((l) => l.status === 'error' || l.status === 'blocked').length;
+    const avgLatency =
+      total > 0 ? Math.round(aiLogs.reduce((s, l) => s + (l.latencyMs || 0), 0) / total) : 0;
+    return { total, success, errors, avgLatency };
+  }, [aiLogs]);
+
+  const handleSaveAiSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !userAccount || !isSuperAdmin) return;
+    setSavingAi(true);
+    try {
+      await setDoc(
+        doc(db, 'aiSettings', 'main'),
+        {
+          enabled: aiEnabled,
+          provider: 'Google Gemini',
+          model: aiModel,
+          assistantName: (aiAssistantName.trim() || 'Noh Laundry AI Assistant').slice(0, 80),
+          systemInstructions: aiSystemInstructions.trim().slice(0, 3000),
+          readOnlyMode: true,
+          updatedBy: firebaseUser.uid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: false }
+      );
+
+      await logActivity({
+        actorUid: firebaseUser.uid,
+        actorName: userAccount.fullName,
+        actorRole: userAccount.role,
+        action: 'Updated AI Assistant Settings',
+        entityType: 'aiSettings',
+        entityId: 'main',
+        details: `AI ${aiEnabled ? 'enabled' : 'disabled'} · Model: ${aiModel} · Read-Only Mode enforced`,
+      });
+
+      pushToast('success', 'AI Assistant configuration saved to Firestore.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'aiSettings/main');
+    } finally {
+      setSavingAi(false);
+    }
+  };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -152,6 +289,7 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
               ? parsedMethods
               : ['Telebirr', 'CBE Birr', 'Bank Transfer', 'Cash'],
           paymentInstructions: paymentInstructions.trim().slice(0, 1000),
+          defaultCalendar,
           notificationConfig: {
             smsEnabled,
             emailEnabled,
@@ -164,6 +302,7 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
         },
         { merge: false }
       );
+      setCalendarSystem(defaultCalendar);
 
       await logActivity({
         actorUid: firebaseUser.uid,
@@ -342,6 +481,30 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
           </div>
         </div>
 
+        {/* Default Calendar Preference */}
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <div>
+              <h3 className="font-display font-semibold text-sm">
+                Default Dual Calendar Display
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Users can still switch anytime between Gregorian (GC) and Ethiopian (EC) calendars from the top bar.
+              </p>
+            </div>
+          </div>
+          <select
+            aria-label="Default Calendar"
+            value={defaultCalendar}
+            onChange={(e) => setDefaultCalendar(e.target.value as CalendarSystem)}
+            className="px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+          >
+            <option value="gregorian">Gregorian Calendar (GC)</option>
+            <option value="ethiopian">Ethiopian Calendar (EC / Ge&apos;ez)</option>
+          </select>
+        </div>
+
         {/* Payment Methods & Customer Transfer Instructions */}
         <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
           <div className="flex items-center gap-2">
@@ -492,6 +655,225 @@ export const BusinessSettingsModule: React.FC<BusinessSettingsModuleProps> = ({ 
           </button>
         )}
       </div>
+
+      {/* Super Admin AI Assistant Configuration, Usage Monitoring & Error Logs */}
+      {isSuperAdmin && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100">
+                  AI Assistant Configuration &amp; Usage Monitoring
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Configure the Noh Laundry AI Assistant model, custom prompt rules, and review
+                  audit/error telemetry. API credentials stay strictly server-side.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {aiServerStatus.checked &&
+                (aiServerStatus.configured ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Server Secret Connected
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    GEMINI_API_KEY Missing
+                  </span>
+                ))}
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                Read-Only Enforced
+              </span>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveAiSettings} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold">AI Provider (Server-Side)</label>
+                <input
+                  type="text"
+                  disabled
+                  value={aiServerStatus.provider}
+                  className="w-full px-3 py-2 text-xs bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold">Gemini Model</label>
+                <select
+                  value={aiModel}
+                  onChange={(e) => setAiModel(e.target.value as AiModelId)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                >
+                  <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended)</option>
+                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast / Lite)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold">Assistant Display Name</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={aiAssistantName}
+                  onChange={(e) => setAiAssistantName(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <label className="inline-flex items-center gap-2.5 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={aiEnabled}
+                  onChange={(e) => setAiEnabled(e.target.checked)}
+                />
+                Enable AI Assistant for Super Admins, Branch Admins, and Accountants
+              </label>
+              <span className="text-[11px] text-slate-500">
+                API key managed via server environment (<code className="font-mono">GEMINI_API_KEY</code> in Settings &gt; Secrets)
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold">
+                Additional Operational Prompt Instructions (optional)
+              </label>
+              <textarea
+                rows={3}
+                maxLength={3000}
+                value={aiSystemInstructions}
+                onChange={(e) => setAiSystemInstructions(e.target.value)}
+                placeholder="Example: Always highlight unpaid balances over 500 ETB and summarize branch comparisons concisely."
+                className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingAi}
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingAi ? 'Saving AI Settings...' : 'Save AI Configuration'}
+              </button>
+            </div>
+          </form>
+
+          {/* AI Usage & Error Monitoring */}
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h3 className="font-display font-semibold text-sm">
+                AI Usage &amp; Error Audit Log
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] text-slate-500">Total Queries</p>
+                <p className="font-mono text-lg font-bold mt-0.5">{aiUsageMetrics.total}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] text-slate-500">Successful</p>
+                <p className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  {aiUsageMetrics.success}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] text-slate-500">Errors / Blocked</p>
+                <p className="font-mono text-lg font-bold text-rose-600 dark:text-rose-400 mt-0.5">
+                  {aiUsageMetrics.errors}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] text-slate-500">Avg Latency</p>
+                <p className="font-mono text-lg font-bold mt-0.5">{aiUsageMetrics.avgLatency} ms</p>
+              </div>
+            </div>
+
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto max-h-64 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 sticky top-0">
+                    <tr>
+                      <th className="text-left font-semibold px-3 py-2.5">Time</th>
+                      <th className="text-left font-semibold px-3 py-2.5">Admin</th>
+                      <th className="text-left font-semibold px-3 py-2.5">Prompt Summary</th>
+                      <th className="text-left font-semibold px-3 py-2.5">Tools / Model</th>
+                      <th className="text-left font-semibold px-3 py-2.5">Status</th>
+                      <th className="text-right font-semibold px-3 py-2.5">Latency</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {aiLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                          No AI queries logged yet. Ask a question in the AI Assistant tab to record telemetry.
+                        </td>
+                      </tr>
+                    ) : (
+                      aiLogs.slice(0, 25).map((log) => (
+                        <tr key={log.logId}>
+                          <td className="px-3 py-2 text-slate-500 whitespace-nowrap">
+                            {log.createdAt?.toDate
+                              ? formatDateTime(log.createdAt.toDate().toISOString())
+                              : 'Just now'}
+                          </td>
+                          <td className="px-3 py-2">
+                            <p className="font-medium">{log.actorName}</p>
+                            <p className="text-[10px] text-slate-500">{log.actorRole}</p>
+                          </td>
+                          <td className="px-3 py-2 max-w-xs truncate" title={log.promptSummary}>
+                            {log.promptSummary}
+                            {log.errorMessage && (
+                              <p className="text-[10px] text-rose-600 dark:text-rose-400 truncate">
+                                {log.errorMessage}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[10px] text-slate-500">
+                            <div>{log.model}</div>
+                            {log.toolsUsed.length > 0 && (
+                              <div className="truncate max-w-[160px]">
+                                {log.toolsUsed.join(', ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                                log.status === 'success'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                  : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                              }`}
+                            >
+                              {log.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">{log.latencyMs} ms</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

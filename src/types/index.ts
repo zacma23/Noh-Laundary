@@ -115,6 +115,7 @@ export interface BusinessSettings {
   loyaltyPointValue?: number;
   paymentMethods: string[];
   paymentInstructions?: string;
+  defaultCalendar?: CalendarSystem;
   notificationConfig?: NotificationConfig;
   updatedBy?: string;
   updatedAt: Timestamp | null;
@@ -355,6 +356,157 @@ export interface ActivityLog {
   branchId?: string;
   createdAt: Timestamp | null;
 }
+
+export type CalendarSystem = 'gregorian' | 'ethiopian';
+
+export type AiModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+
+export interface AiSettings {
+  enabled: boolean;
+  provider: string;
+  model: AiModelId;
+  assistantName: string;
+  systemInstructions?: string;
+  readOnlyMode: boolean;
+  updatedBy?: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface AiLog {
+  logId: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: string;
+  branchId?: string;
+  promptSummary: string;
+  model: string;
+  toolsUsed: string[];
+  status: 'success' | 'error' | 'blocked';
+  errorMessage?: string;
+  latencyMs: number;
+  createdAt: Timestamp | null;
+}
+
+export interface AiSummaryStat {
+  label: string;
+  value: string;
+  detail?: string;
+}
+
+export interface AiChartPoint {
+  name: string;
+  value: number;
+  secondaryValue?: number;
+}
+
+export interface AiOrderResultRow {
+  orderId: string;
+  trackingNumber: string;
+  receiptNumber: string;
+  branchId: string;
+  branchName: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  serviceName: string;
+  status: string;
+  paymentStatus: string;
+  grandTotal: number;
+  amountPaid: number;
+  remainingBalance: number;
+  currencyCode: string;
+  assignedStaffName: string;
+  registrationDate: string;
+  expectedDeliveryDate: string;
+  collectedAt?: string;
+  isDelayed: boolean;
+}
+
+export interface AiCustomerResultRow {
+  customerId: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  branchId: string;
+  branchName: string;
+  status: string;
+  registeredAt: string;
+  totalOrders: number;
+  activeOrdersCount: number;
+  totalSpent: number;
+  outstandingBalance: number;
+}
+
+export interface AiBranchMetricRow {
+  branchId: string;
+  branchName: string;
+  code: string;
+  isActive: boolean;
+  customersCount: number;
+  ordersCount: number;
+  pendingOrdersCount: number;
+  readyForPickupCount: number;
+  revenue: number;
+  outstandingBalance: number;
+}
+
+export interface AiEmployeeMetricRow {
+  staffId: string;
+  uid?: string;
+  fullName: string;
+  role: string;
+  branchId: string;
+  branchName: string;
+  assignedOrders: number;
+  unfinishedOrders: number;
+  completedOrders: number;
+}
+
+export interface AiReceiptResultRow {
+  receiptId: string;
+  orderId: string;
+  trackingNumber: string;
+  customerName: string;
+  branchName: string;
+  amount: number;
+  method: string;
+  paymentReference: string;
+  status: string;
+  currencyCode: string;
+}
+
+export interface AiStructuredResults {
+  resultType?: 'orders' | 'customers' | 'branches' | 'employees' | 'receipts' | 'mixed';
+  summaryStats?: AiSummaryStat[];
+  orders?: AiOrderResultRow[];
+  customers?: AiCustomerResultRow[];
+  branches?: AiBranchMetricRow[];
+  employees?: AiEmployeeMetricRow[];
+  receipts?: AiReceiptResultRow[];
+  chart?: {
+    title: string;
+    metricLabel: string;
+    data: AiChartPoint[];
+  };
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  toolsUsed?: string[];
+  results?: AiStructuredResults;
+  error?: boolean;
+}
+
+export interface DateRangeFilter {
+  preset: 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'this_year' | 'custom';
+  startIso?: string;
+  endIso?: string;
+  dateField?: 'registration' | 'collection';
+}
+
 
 export const STAFF_PERMISSIONS_LIST = [
   'register_customers',

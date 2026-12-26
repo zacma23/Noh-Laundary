@@ -38,6 +38,7 @@ import {
   exportOrdersToPDF,
   exportOutstandingPaymentsReport,
   exportPaymentsOnlyReport,
+  formatDateOnly,
   formatDateTime,
   formatMoney,
   generateId,
@@ -45,6 +46,8 @@ import {
   round2,
   toIsoDate,
 } from '../../lib/helpers';
+import { getDatePresetRange } from '../../lib/ethiopianCalendar';
+import { DualDatePicker, DualDateRangeValue } from '../DualDatePicker';
 import {
   EXPENSE_CATEGORIES,
   LaundryOrder,
@@ -75,6 +78,8 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
     branches,
     settings,
     selectedBranchId,
+    calendarSystem,
+    setCalendarSystem,
     pushToast,
   } = useApp();
 
@@ -84,9 +89,15 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
   const [subTab, setSubTab] = useState<'receipts' | 'balances' | 'ledger' | 'expenses' | 'reports'>(
     pendingReceiptsCount > 0 ? 'receipts' : 'balances'
   );
-  const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly' | 'all'>('monthly');
-  const [reportDateFrom, setReportDateFrom] = useState('');
-  const [reportDateTo, setReportDateTo] = useState('');
+  const [reportRange, setReportRange] = useState<DualDateRangeValue>(() => {
+    const r = getDatePresetRange('this_month', 'gregorian');
+    return {
+      preset: 'this_month',
+      startIso: r.startIso,
+      endIso: r.endIso,
+      label: r.label,
+    };
+  });
 
   // Receipt review modal
   const [reviewReceipt, setReviewReceipt] = useState<PaymentReceiptSubmission | null>(null);
@@ -551,23 +562,15 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
     }
   };
 
-  // Report date range filtering
+  // Report date range filtering (supports both Gregorian & Ethiopian calendar ranges)
   const reportData = useMemo(() => {
-    const now = new Date();
-    const today = toIsoDate(now);
-    const weekAgo = toIsoDate(new Date(now.getTime() - 6 * 86400000));
-    const monthPrefix = today.slice(0, 7);
-
     const matchDate = (d: string) => {
       const clean = d.slice(0, 10);
-      if (reportDateFrom || reportDateTo) {
-        if (reportDateFrom && clean < reportDateFrom) return false;
-        if (reportDateTo && clean > reportDateTo) return false;
+      if (reportRange.preset === 'all' || (!reportRange.startIso && !reportRange.endIso)) {
         return true;
       }
-      if (reportPeriod === 'daily') return clean === today;
-      if (reportPeriod === 'weekly') return clean >= weekAgo && clean <= today;
-      if (reportPeriod === 'monthly') return clean.startsWith(monthPrefix);
+      if (reportRange.startIso && clean < reportRange.startIso) return false;
+      if (reportRange.endIso && clean > reportRange.endIso) return false;
       return true;
     };
 
@@ -585,19 +588,8 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
     const totalExpenses = round2(periodExpenses.reduce((s, e) => s + e.amount, 0));
     const netProfit = round2(netRevenue - totalExpenses);
 
-    const label =
-      reportDateFrom || reportDateTo
-        ? `${reportDateFrom || 'Start'} to ${reportDateTo || 'Today'}`
-        : reportPeriod === 'daily'
-          ? `Daily (${today})`
-          : reportPeriod === 'weekly'
-            ? `Weekly (${weekAgo} to ${today})`
-            : reportPeriod === 'monthly'
-              ? `Monthly (${now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })})`
-              : 'All Time';
-
     return {
-      label,
+      label: reportRange.label || 'All Time',
       periodPayments,
       periodExpenses,
       periodOrders,
@@ -607,7 +599,7 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
       totalExpenses,
       netProfit,
     };
-  }, [filteredPayments, filteredExpenses, filteredOrders, reportPeriod, reportDateFrom, reportDateTo]);
+  }, [filteredPayments, filteredExpenses, filteredOrders, reportRange]);
 
   const activeOrdersForBilling = useMemo(
     () => filteredOrders.filter((o) => o.status !== 'Cancelled'),
@@ -877,7 +869,7 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
                 ) : (
                   filteredPayments.map((p) => (
                     <tr key={p.paymentId}>
-                      <td className="px-4 py-3 font-mono">{p.paymentDate}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">{formatDateOnly(p.paymentDate)}</td>
                       <td className="px-4 py-3 font-mono font-semibold">{p.paymentId}</td>
                       <td className="px-4 py-3 font-mono text-blue-700 dark:text-blue-400">
                         #{p.trackingNumber}
@@ -944,7 +936,7 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
                 ) : (
                   filteredExpenses.map((e) => (
                     <tr key={e.expenseId}>
-                      <td className="px-4 py-3 font-mono">{e.expenseDate}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">{formatDateOnly(e.expenseDate)}</td>
                       <td className="px-4 py-3 font-medium">{e.category}</td>
                       <td className="px-4 py-3">
                         <p className="text-slate-900 dark:text-slate-100">{e.description}</p>
@@ -984,52 +976,27 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
       {/* TAB 5: All 8 Downloadable Reports & P&L Statement */}
       {subTab === 'reports' && (
         <div className="space-y-5 print-only-container">
-          <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 rounded-lg">
-                {(['daily', 'weekly', 'monthly', 'all'] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => {
-                      setReportPeriod(p);
-                      setReportDateFrom('');
-                      setReportDateTo('');
-                    }}
-                    className={`px-3 py-1.5 text-xs font-semibold capitalize rounded-md cursor-pointer ${
-                      reportPeriod === p && !reportDateFrom && !reportDateTo
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="date"
-                aria-label="Report start date"
-                value={reportDateFrom}
-                onChange={(e) => setReportDateFrom(e.target.value)}
-                className="px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-              />
-              <input
-                type="date"
-                aria-label="Report end date"
-                value={reportDateTo}
-                onChange={(e) => setReportDateTo(e.target.value)}
-                className="px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-              />
+          <div className="no-print space-y-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Report Date Range ({calendarSystem === 'ethiopian' ? 'Ethiopian EC' : 'Gregorian GC'})
+              </p>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print Summary
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Print Summary
-            </button>
+            <DualDatePicker
+              calendar={calendarSystem}
+              onChangeCalendar={setCalendarSystem}
+              value={reportRange}
+              onChange={setReportRange}
+              compact
+            />
           </div>
 
           {/* P&L Summary */}
@@ -1124,7 +1091,7 @@ export const PaymentsAccountingModule: React.FC<PaymentsAccountingModuleProps> =
                 onExcel: () =>
                   exportOrdersToExcel(
                     reportData.periodOrders,
-                    `noh-laundry-orders-${reportPeriod}.xlsx`,
+                    `noh-laundry-orders-${reportRange.preset}.xlsx`,
                     branches
                   ),
               },

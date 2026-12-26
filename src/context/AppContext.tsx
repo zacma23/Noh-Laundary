@@ -28,10 +28,14 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { bootstrapInitialData, logActivity } from '../lib/bootstrap';
+import { setGlobalCalendarSystem } from '../lib/helpers';
 import {
   ActivityLog,
+  AiLog,
+  AiSettings,
   Branch,
   BusinessSettings,
+  CalendarSystem,
   ClothingType,
   Customer,
   CustomerFeedback,
@@ -72,9 +76,14 @@ interface AppContextValue {
   setSelectedBranchId: (id: string) => void;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
+  calendarSystem: CalendarSystem;
+  setCalendarSystem: (cal: CalendarSystem) => void;
+  toggleCalendarSystem: () => void;
 
   // Collections
   settings: BusinessSettings | null;
+  aiSettings: AiSettings | null;
+  aiLogs: AiLog[];
   branches: Branch[];
   clothingTypes: ClothingType[];
   laundryServices: LaundryService[];
@@ -150,8 +159,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'light';
   });
 
+  const [calendarSystem, setCalendarSystemState] = useState<CalendarSystem>(() => {
+    try {
+      const saved = localStorage.getItem('nohlaundry_calendar');
+      if (saved === 'ethiopian' || saved === 'gregorian') {
+        setGlobalCalendarSystem(saved);
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'gregorian';
+  });
+
   // Firestore synced collections
   const [settings, setSettings] = useState<BusinessSettings | null>(null);
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  const [aiLogs, setAiLogs] = useState<AiLog[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [clothingTypes, setClothingTypes] = useState<ClothingType[]>([]);
   const [laundryServices, setLaundryServices] = useState<LaundryService[]>([]);
@@ -180,6 +204,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore
     }
   }, [theme]);
+
+  const setCalendarSystem = (cal: CalendarSystem) => {
+    setGlobalCalendarSystem(cal);
+    setCalendarSystemState(cal);
+    try {
+      localStorage.setItem('nohlaundry_calendar', cal);
+    } catch {
+      // ignore
+    }
+  };
+
+  const toggleCalendarSystem = () => {
+    setCalendarSystem(calendarSystem === 'gregorian' ? 'ethiopian' : 'gregorian');
+  };
 
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
 
@@ -331,6 +369,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !userAccount || userAccount.status !== 'active') {
       setSettings(null);
+      setAiSettings(null);
+      setAiLogs([]);
       setBranches([]);
       setClothingTypes([]);
       setLaundryServices([]);
@@ -591,6 +631,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     }
 
+    // 16. AI Settings (Super Admin, Branch Admin, Accountant)
+    if (isSuperAdmin || isBranchAdmin || isAccountant) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'aiSettings', 'main'),
+          (snap) => {
+            setAiSettings(snap.exists() ? (snap.data() as AiSettings) : null);
+          },
+          (err) => handleFirestoreError(err, OperationType.GET, 'aiSettings/main')
+        )
+      );
+    }
+
+    // 17. AI Usage & Error Logs (Super Admin all; Branch Admin own branch)
+    if (isSuperAdmin || isBranchAdmin) {
+      const aiLogsQuery = isSuperAdmin
+        ? collection(db, 'aiLogs')
+        : query(collection(db, 'aiLogs'), where('branchId', '==', assignedBranch));
+      unsubs.push(
+        onSnapshot(
+          aiLogsQuery,
+          (snap) => {
+            setAiLogs(sortByCreatedDesc(snap.docs.map((d) => d.data() as AiLog)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'aiLogs')
+        )
+      );
+    }
+
     return () => {
       for (const unsub of unsubs) unsub();
     };
@@ -715,7 +784,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedBranchId,
     theme,
     toggleTheme,
+    calendarSystem,
+    setCalendarSystem,
+    toggleCalendarSystem,
     settings,
+    aiSettings,
+    aiLogs,
     branches,
     clothingTypes,
     laundryServices,

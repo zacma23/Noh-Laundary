@@ -2,6 +2,11 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import {
+  CalendarSystem,
+  formatDisplayDate,
+  formatDisplayDateTime,
+} from './ethiopianCalendar';
+import {
   Branch,
   BusinessSettings,
   ClothingType,
@@ -14,6 +19,16 @@ import {
   PaymentRecord,
   StaffMember,
 } from '../types';
+
+let activeCalendarSystem: CalendarSystem = 'gregorian';
+
+export function setGlobalCalendarSystem(system: CalendarSystem): void {
+  activeCalendarSystem = system;
+}
+
+export function getGlobalCalendarSystem(): CalendarSystem {
+  return activeCalendarSystem;
+}
 
 export function formatMoney(amount: number, currencyCode = 'ETB'): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -66,28 +81,19 @@ export function addHoursIso(hours: number, from: Date = new Date()): string {
   return target.toISOString().slice(0, 16);
 }
 
-export function formatDateTime(isoOrStr?: string | null): string {
-  if (!isoOrStr) return '—';
-  const d = new Date(isoOrStr);
-  if (Number.isNaN(d.getTime())) return isoOrStr;
-  return d.toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+export function formatDateTime(
+  isoOrStr?: string | null,
+  calendar: CalendarSystem = activeCalendarSystem
+): string {
+  return formatDisplayDateTime(isoOrStr, calendar);
 }
 
-export function formatDateOnly(isoOrStr?: string | null): string {
-  if (!isoOrStr) return '—';
-  const d = new Date(isoOrStr);
-  if (Number.isNaN(d.getTime())) return isoOrStr;
-  return d.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+export function formatDateOnly(
+  isoOrStr?: string | null,
+  calendar: CalendarSystem = activeCalendarSystem,
+  includeDual = false
+): string {
+  return formatDisplayDate(isoOrStr, calendar, { includeDual });
 }
 
 export function round2(value: number): number {
@@ -203,7 +209,12 @@ function getBranchLabel(branchId: string, branches: Branch[]): string {
   return branches.find((b) => b.branchId === branchId)?.name || branchId;
 }
 
-export function exportOrdersToExcel(orders: LaundryOrder[], filename = 'noh-laundry-orders.xlsx', branches: Branch[] = []) {
+export function exportOrdersToExcel(
+  orders: LaundryOrder[],
+  filename = 'noh-laundry-orders.xlsx',
+  branches: Branch[] = [],
+  calendar: CalendarSystem = activeCalendarSystem
+) {
   const rows = orders.map((o) => ({
     'Order ID': o.orderId,
     'Tracking #': o.trackingNumber,
@@ -223,8 +234,10 @@ export function exportOrdersToExcel(orders: LaundryOrder[], filename = 'noh-laun
     'Order Status': o.status,
     'Assigned Employee': o.assignedStaffName || 'Unassigned',
     Currency: o.currencyCode,
-    'Registered At': o.registrationDate,
-    'Expected Delivery': o.expectedDeliveryDate,
+    'Registered (Selected Cal)': formatDisplayDateTime(o.registrationDate, calendar),
+    'Registered (Gregorian)': formatDisplayDate(o.registrationDate, 'gregorian'),
+    'Registered (Ethiopian)': formatDisplayDate(o.registrationDate, 'ethiopian'),
+    'Expected Delivery': formatDisplayDateTime(o.expectedDeliveryDate, calendar),
   }));
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
@@ -236,31 +249,37 @@ export function exportOrdersToPDF(
   orders: LaundryOrder[],
   settings: BusinessSettings | null,
   title = 'Laundry Orders Report',
-  branches: Branch[] = []
+  branches: Branch[] = [],
+  calendar: CalendarSystem = activeCalendarSystem
 ) {
   const doc = new jsPDF({ orientation: 'landscape' });
   const businessName = settings?.businessName || 'Noh Laundry';
+  const genLabel = formatDisplayDate(new Date(), calendar, { includeDual: true });
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
   doc.text(`${businessName} — ${title}`, 14, 16);
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
-  doc.text(`Generated: ${new Date().toLocaleString()} · Total Orders: ${orders.length}`, 14, 22);
+  doc.text(
+    `Calendar: ${calendar === 'ethiopian' ? 'Ethiopian' : 'Gregorian'} · Generated: ${genLabel} · Total Orders: ${orders.length}`,
+    14,
+    22
+  );
 
   autoTable(doc, {
     startY: 28,
     head: [
-      ['Order #', 'Branch', 'Customer', 'Service', 'Status', 'Payment', 'Total', 'Paid', 'Balance'],
+      ['Order #', 'Date', 'Branch', 'Customer', 'Service', 'Status', 'Payment', 'Total', 'Balance'],
     ],
     body: orders.map((o) => [
       o.trackingNumber,
+      formatDisplayDate(o.registrationDate, calendar),
       getBranchLabel(o.branchId, branches),
       `${o.customerName}\n${o.customerPhone}`,
       o.serviceName,
       o.status,
       o.paymentStatus,
       formatMoney(o.grandTotal, o.currencyCode),
-      formatMoney(o.amountPaid, o.currencyCode),
       formatMoney(o.remainingBalance, o.currencyCode),
     ]),
     styles: { fontSize: 8, cellPadding: 2.5 },
@@ -388,7 +407,9 @@ export function exportFinancialReportToExcel(params: {
 
   const paymentRows = params.payments.map((p) => ({
     'Payment ID': p.paymentId,
-    Date: p.paymentDate,
+    Date: formatDisplayDate(p.paymentDate, activeCalendarSystem),
+    'Gregorian Date': p.paymentDate,
+    'Ethiopian Date': formatDisplayDate(p.paymentDate, 'ethiopian'),
     'Order ID': p.orderId,
     Customer: p.customerName,
     Type: p.type,
@@ -402,7 +423,9 @@ export function exportFinancialReportToExcel(params: {
 
   const expenseRows = params.expenses.map((e) => ({
     'Expense ID': e.expenseId,
-    Date: e.expenseDate,
+    Date: formatDisplayDate(e.expenseDate, activeCalendarSystem),
+    'Gregorian Date': e.expenseDate,
+    'Ethiopian Date': formatDisplayDate(e.expenseDate, 'ethiopian'),
     Category: e.category,
     Description: e.description,
     Vendor: e.vendor || '',
@@ -425,6 +448,7 @@ export function exportFinancialReportToPDF(params: {
   const doc = new jsPDF();
   const currency = params.settings?.currencyCode || 'ETB';
   const businessName = params.settings?.businessName || 'Noh Laundry';
+  const genLabel = formatDisplayDate(new Date(), activeCalendarSystem, { includeDual: true });
 
   const totalRevenue = params.payments
     .filter((p) => p.type === 'payment')
@@ -438,9 +462,9 @@ export function exportFinancialReportToPDF(params: {
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
   doc.text(`${businessName} — Revenue & Financial Report`, 14, 16);
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Period: ${params.periodLabel} · Generated: ${new Date().toLocaleString()}`, 14, 23);
+  doc.text(`Period: ${params.periodLabel} · Generated: ${genLabel}`, 14, 23);
 
   autoTable(doc, {
     startY: 29,
@@ -465,7 +489,7 @@ export function exportFinancialReportToPDF(params: {
     startY: y1 + 14,
     head: [['Date', 'Order ID', 'Customer', 'Type', 'Method', 'Amount']],
     body: params.payments.slice(0, 60).map((p) => [
-      p.paymentDate,
+      formatDisplayDate(p.paymentDate, activeCalendarSystem),
       p.orderId,
       p.customerName,
       p.type,
@@ -485,7 +509,7 @@ export function exportFinancialReportToPDF(params: {
     startY: y2 + 14,
     head: [['Date', 'Category', 'Description', 'Method', 'Amount']],
     body: params.expenses.slice(0, 60).map((e) => [
-      e.expenseDate,
+      formatDisplayDate(e.expenseDate, activeCalendarSystem),
       e.category,
       e.description,
       e.paymentMethod,
@@ -528,12 +552,13 @@ function exportGenericTable(params: {
   }
 
   const doc = new jsPDF({ orientation: params.headers.length > 6 ? 'landscape' : 'portrait' });
+  const genLabel = formatDisplayDate(new Date(), activeCalendarSystem, { includeDual: true });
   doc.setFontSize(15);
   doc.setTextColor(15, 23, 42);
   doc.text(`${params.businessName} — ${params.title}`, 14, 16);
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
-  doc.text(`${params.subtitle} · Generated: ${new Date().toLocaleString()}`, 14, 22);
+  doc.text(`${params.subtitle} · Generated: ${genLabel}`, 14, 22);
 
   autoTable(doc, {
     startY: 28,
@@ -561,16 +586,16 @@ export function exportCustomersReport(params: {
     sheetName: 'Customers',
     filenameBase: `noh-laundry-customers-${params.periodLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     businessName: params.settings?.businessName || 'Noh Laundry',
-    headers: ['Customer ID', 'Full Name', 'Phone', 'Branch', 'Status', 'Orders', 'Total Spent', 'Loyalty Pts'],
+    headers: ['Customer ID', 'Full Name', 'Phone', 'Branch', 'Registered', 'Status', 'Orders', 'Total Spent'],
     rows: params.customers.map((c) => [
       c.customerId,
       c.fullName,
       c.phone,
       getBranchLabel(c.branchId, params.branches),
+      c.createdAt?.toDate ? formatDisplayDate(c.createdAt.toDate(), activeCalendarSystem) : '—',
       c.status || 'active',
       c.totalOrders,
       formatMoney(c.totalSpent, currency),
-      c.loyaltyPoints,
     ]),
   });
 }
@@ -635,7 +660,7 @@ export function exportPaymentsOnlyReport(params: {
     businessName: params.settings?.businessName || 'Noh Laundry',
     headers: ['Date', 'Payment ID', 'Branch', 'Order ID', 'Customer', 'Type', 'Method', 'Reference', 'Amount'],
     rows: params.payments.map((p) => [
-      p.paymentDate,
+      formatDisplayDate(p.paymentDate, activeCalendarSystem),
       p.paymentId,
       getBranchLabel(p.branchId, params.branches),
       p.orderId,
